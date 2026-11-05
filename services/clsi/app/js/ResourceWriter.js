@@ -215,30 +215,56 @@ export default ResourceWriter = {
           return callback(error)
         }
 
-        const jobs = []
-        for (const { path } of outputFiles || []) {
-          const shouldDelete = ResourceWriter.isExtraneousFile(path)
-          if (shouldDelete) {
-            jobs.push(callback =>
-              ResourceWriter._deleteFileIfNotDirectory(
-                Path.join(basePath, path),
-                callback
+        const texDocuments = ResourceWriter._texDocumentStems(resources)
+        // Files that were resources in the previous sync (e.g. an uploaded
+        // main.bbl) are not kept as intermediate files once deleted. The
+        // state file is only rewritten after this, at the end of a full sync.
+        ResourceStateManager.readProjectState(
+          basePath,
+          (error, previousResources) => {
+            const wasResource = new Set(error ? [] : previousResources)
+            const jobs = []
+            for (const { path } of outputFiles || []) {
+              const shouldDelete = ResourceWriter.isExtraneousFile(
+                path,
+                wasResource.has(path) ? undefined : texDocuments
               )
-            )
-          }
-        }
+              if (shouldDelete) {
+                jobs.push(callback =>
+                  ResourceWriter._deleteFileIfNotDirectory(
+                    Path.join(basePath, path),
+                    callback
+                  )
+                )
+              }
+            }
 
-        return async.series(jobs, function (error) {
-          if (error != null) {
-            return callback(error)
+            async.series(jobs, function (error) {
+              if (error != null) {
+                return callback(error)
+              }
+              return callback(null, outputFiles, allFiles)
+            })
           }
-          return callback(null, outputFiles, allFiles)
-        })
+        )
       }
     )
   },
 
-  isExtraneousFile(path) {
+  // Stems of the project's .tex files ('sub/doc.tex' -> 'sub/doc' and 'doc'),
+  // see isExtraneousFile.
+  _texDocumentStems(resources) {
+    const stems = new Set()
+    for (const { path } of resources || []) {
+      if (!/\.tex$/i.test(path)) continue
+      const stem = path.slice(0, -'.tex'.length)
+      stems.add(stem)
+      stems.add(Path.basename(stem))
+    }
+    return stems
+  },
+
+  isExtraneousFile(path, texDocuments) {
     let shouldDelete = true
     if (
       path.match(/^output\./) ||
@@ -269,6 +295,20 @@ export default ResourceWriter = {
     }
     if (path.match(/-eps-converted-to\.pdf$/)) {
       // Epstopdf generated files
+      shouldDelete = false
+    }
+    const intermediate = path.match(
+      /^(.+)\.(bbl|brf|bcf|run\.xml|fdb_latexmk|fls|log|out|toc|lof|lot)$/
+    )
+    if (intermediate && texDocuments?.has(intermediate[1])) {
+      // Intermediate files of a project .tex document, e.g. from a latexmkrc
+      // that builds secondary documents for xr-hyper. Keeping them lets latexmk
+      // skip rebuilds; they go once the .tex is no longer a resource. latexmk
+      // writes them to its cwd (stem 'doc') or, with -cd, next to the .tex.
+      // The top-level stem covers latexmkrc system() runs, which execute in
+      // the compile root; a latexmkrc that chdirs elsewhere only loses the
+      // speed-up. .blg is not kept: web shows the warnings of every .blg in
+      // the output, and latexmk does not need it to skip bibtex.
       shouldDelete = false
     }
     // Keep additional precious files and directories

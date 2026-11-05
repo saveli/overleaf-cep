@@ -84,6 +84,28 @@ describe('ResourceStateManager', () => {
     })
   })
 
+  describe('readProjectState', () => {
+    it('should return the stored resource paths', ctx => {
+      ctx.SafeReader.readFile = sinon
+        .stub()
+        .callsArgWith(3, null, ctx.resourceFileContents)
+      ctx.ResourceStateManager.readProjectState(ctx.basePath, ctx.callback)
+      ctx.callback
+        .calledWith(
+          null,
+          ctx.resources.map(r => r.path),
+          `stateHash:${ctx.state}`
+        )
+        .should.equal(true)
+    })
+
+    it('should return no resource paths when the state file is not present', ctx => {
+      ctx.SafeReader.readFile = sinon.stub().callsArgWith(3, null, '', 0)
+      ctx.ResourceStateManager.readProjectState(ctx.basePath, ctx.callback)
+      ctx.callback.args[0][1].should.deep.equal([])
+    })
+  })
+
   describe('checkProjectStateMatches', () => {
     describe('when the state matches', () => {
       beforeEach(ctx => {

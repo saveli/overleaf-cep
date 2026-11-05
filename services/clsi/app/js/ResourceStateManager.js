@@ -45,7 +45,8 @@ export default {
     }
   },
 
-  checkProjectStateMatches(state, basePath, callback) {
+  // Reads the resource list and state hash stored by saveProjectState.
+  readProjectState(basePath, callback) {
     const stateFile = Path.join(basePath, this.SYNC_STATE_FILE)
     const size = this.SYNC_STATE_MAX_SIZE
     SafeReader.readFile(
@@ -66,23 +67,30 @@ export default {
         const adjustedLength = Math.max(array.length, 1)
         const resourceList = array.slice(0, adjustedLength - 1)
         const oldState = array[adjustedLength - 1]
-        const newState = `stateHash:${state}`
-        logger.debug(
-          { state, oldState, basePath, stateMatches: newState === oldState },
-          'checking sync state'
-        )
-        if (newState !== oldState) {
-          return callback(
-            new Errors.FilesOutOfSyncError(
-              'invalid state for incremental update'
-            )
-          )
-        } else {
-          const resources = resourceList.map(path => ({ path }))
-          callback(null, resources)
-        }
+        callback(null, resourceList, oldState)
       }
     )
+  },
+
+  checkProjectStateMatches(state, basePath, callback) {
+    this.readProjectState(basePath, function (err, resourceList, oldState) {
+      if (err) {
+        return callback(err)
+      }
+      const newState = `stateHash:${state}`
+      logger.debug(
+        { state, oldState, basePath, stateMatches: newState === oldState },
+        'checking sync state'
+      )
+      if (newState !== oldState) {
+        return callback(
+          new Errors.FilesOutOfSyncError('invalid state for incremental update')
+        )
+      } else {
+        const resources = resourceList.map(path => ({ path }))
+        callback(null, resources)
+      }
+    })
   },
 
   checkResourceFiles(resources, allFiles, basePath, callback) {
