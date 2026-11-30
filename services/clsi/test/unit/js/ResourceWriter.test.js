@@ -258,8 +258,54 @@ describe('ResourceWriter', () => {
         {
           path: '.other/keepdir/.subdir/file',
         },
+        {
+          path: 'main.bbl',
+        },
+        {
+          path: 'main.fdb_latexmk',
+        },
+        {
+          path: 'main.run.xml',
+        },
+        {
+          path: 'removed.bbl',
+        },
+        {
+          path: 'main.synctex.gz',
+        },
+        {
+          path: 'chapters/doc.log',
+        },
+        {
+          path: 'doc.fls',
+        },
+        {
+          path: 'other/doc.log',
+        },
+        {
+          path: 'output.log',
+        },
+        {
+          path: 'main.blg',
+        },
+        {
+          path: 'Supp.log',
+        },
+        {
+          path: 'a.b.log',
+        },
+        {
+          path: 'chapters/doc.bbl',
+        },
       ]
-      ctx.resources = 'mock-resources'
+      ctx.resources = [
+        { path: 'main.tex' },
+        { path: 'chapters/doc.tex' },
+        { path: 'output.tex' },
+        { path: 'refs.bib' },
+        { path: 'Supp.TEX' },
+        { path: 'a.b.tex' },
+      ]
       ctx.request = {
         project_id: ctx.project_id,
         syncType: 'incremental',
@@ -271,6 +317,9 @@ describe('ResourceWriter', () => {
         .stub()
         .callsArgWith(2, null, ctx.output_files)
       ctx.ResourceWriter._deleteFileIfNotDirectory = sinon.stub().callsArg(1)
+      ctx.ResourceStateManager.readProjectState = sinon
+        .stub()
+        .yields(null, ['main.tex', 'chapters/doc.tex', 'chapters/doc.bbl'])
       return ctx.ResourceWriter._removeExtraneousFiles(
         ctx.request,
         ctx.resources,
@@ -395,12 +444,119 @@ describe('ResourceWriter', () => {
         .should.equal(false)
     })
 
+    it('should not delete intermediate files of a project .tex document', ctx => {
+      for (const file of ['main.bbl', 'main.fdb_latexmk', 'main.run.xml']) {
+        ctx.ResourceWriter._deleteFileIfNotDirectory
+          .calledWith(path.join(ctx.basePath, file))
+          .should.equal(false)
+      }
+    })
+
+    it('should delete .blg files of a project .tex document', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'main.blg'))
+        .should.equal(true)
+    })
+
+    it('should match .tex resources case-insensitively', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'Supp.log'))
+        .should.equal(false)
+    })
+
+    it('should not delete intermediate files of a dotted .tex document', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'a.b.log'))
+        .should.equal(false)
+    })
+
+    it('should delete intermediate files that were resources before', ctx => {
+      ctx.ResourceStateManager.readProjectState
+        .calledWith(ctx.basePath)
+        .should.equal(true)
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'chapters/doc.bbl'))
+        .should.equal(true)
+    })
+
+    it('should delete intermediate files without a project .tex document', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'removed.bbl'))
+        .should.equal(true)
+    })
+
+    it('should delete other files of a project .tex document', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'main.synctex.gz'))
+        .should.equal(true)
+    })
+
+    it('should not delete intermediate files of a .tex document in a folder, next to it or at the top level', ctx => {
+      for (const file of ['chapters/doc.log', 'doc.fls']) {
+        ctx.ResourceWriter._deleteFileIfNotDirectory
+          .calledWith(path.join(ctx.basePath, file))
+          .should.equal(false)
+      }
+    })
+
+    it('should delete intermediate files in an unrelated folder', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'other/doc.log'))
+        .should.equal(true)
+    })
+
+    it('should still delete output.log', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'output.log'))
+        .should.equal(true)
+    })
+
     it('should call the callback', ctx => {
       return ctx.callback.called.should.equal(true)
     })
 
     return it('should time the request', ctx => {
       return ctx.Metrics.Timer.prototype.done.called.should.equal(true)
+    })
+  })
+
+  describe('_removeExtraneousFiles without a readable state file', () => {
+    beforeEach(async ctx => {
+      ctx.OutputFileFinder.findOutputFiles = sinon
+        .stub()
+        .callsArgWith(2, null, [{ path: 'main.bbl' }, { path: 'main.blg' }])
+      ctx.ResourceWriter._deleteFileIfNotDirectory = sinon.stub().callsArg(1)
+      ctx.ResourceStateManager.readProjectState = sinon
+        .stub()
+        .yields(new Error('EACCES'))
+      await new Promise(resolve =>
+        ctx.ResourceWriter._removeExtraneousFiles(
+          { metricsOpts: {} },
+          [{ path: 'main.tex' }],
+          ctx.basePath,
+          resolve
+        )
+      )
+    })
+
+    it('should still keep intermediate files of a project .tex document', ctx => {
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'main.bbl'))
+        .should.equal(false)
+      ctx.ResourceWriter._deleteFileIfNotDirectory
+        .calledWith(path.join(ctx.basePath, 'main.blg'))
+        .should.equal(true)
+    })
+  })
+
+  describe('isExtraneousFile without .tex documents', () => {
+    it('should delete intermediate files', ctx => {
+      ctx.ResourceWriter.isExtraneousFile('main.bbl').should.equal(true)
+      ctx.ResourceWriter.isExtraneousFile('main.log').should.equal(true)
+    })
+
+    it('should keep aux files', ctx => {
+      ctx.ResourceWriter.isExtraneousFile('main.aux').should.equal(false)
     })
   })
 
